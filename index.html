@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TRPG ダイスローラー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  @keyframes diceSpin {
+    0%   { transform: rotate(0deg)   scale(0.85); }
+    50%  { transform: rotate(540deg) scale(1.15); }
+    100% { transform: rotate(1080deg) scale(1.0); }
+  }
+  .dice-spin { animation: diceSpin 0.5s cubic-bezier(.4,.0,.2,1) both; }
+  .dice-cell { width: 56px; height: 56px; }
+  .dice-cell svg { width: 100%; height: 100%; }
+</style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen">
+<div class="max-w-5xl mx-auto p-4">
+  <header class="mb-4">
+    <h1 class="text-2xl md:text-3xl font-bold text-amber-300">TRPG ダイスローラー</h1>
+    <p class="text-sm text-slate-400 mt-1">d4/d6/d8/d10/d12/d20/d100 の 7 種ダイスを最大 10 個ずつ同時投擲。記法 <code class="bg-slate-800 px-1 rounded">XdY+Z</code> 対応。</p>
+    <p class="text-xs text-amber-200/80 mt-1">娯楽用途・乱数は Math.random ベースです。プリセット名は一般的なロール例で、特定TRPGシステム/商標は含みません。</p>
+  </header>
+
+  <section aria-labelledby="input-h" class="bg-slate-800/70 rounded-lg p-4 mb-4">
+    <h2 id="input-h" class="text-lg font-semibold mb-3 text-amber-200">投擲設定</h2>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3" id="diceCounts"></div>
+    <div class="flex flex-wrap items-center gap-3 mb-3">
+      <label class="flex items-center gap-2 text-sm">修正値
+        <input id="modifier" type="number" value="0" class="w-20 bg-slate-700 rounded px-2 py-1 text-slate-100" aria-label="修正値" />
+      </label>
+      <label class="flex items-center gap-2 text-sm">ラベル
+        <input id="rollLabel" type="text" placeholder="任意" class="w-40 bg-slate-700 rounded px-2 py-1 text-slate-100" aria-label="ロールラベル" />
+      </label>
+    </div>
+    <div class="flex flex-wrap gap-2 mb-3">
+      <label class="flex items-center gap-2 text-sm w-full md:w-auto">記法
+        <input id="notation" type="text" placeholder="例: 2d6+3 1d20" class="flex-1 md:w-72 bg-slate-700 rounded px-2 py-1 text-slate-100" aria-label="ダイス記法" />
+      </label>
+      <button id="rollNotation" class="bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-1 text-sm font-semibold">記法で投擲</button>
+      <button id="rollBtn" class="bg-amber-500 hover:bg-amber-400 text-slate-900 rounded px-4 py-1 text-sm font-bold">設定で投擲</button>
+      <button id="clearBtn" class="bg-slate-600 hover:bg-slate-500 rounded px-3 py-1 text-sm">リセット</button>
+    </div>
+    <div>
+      <h3 class="text-sm font-semibold mb-1 text-amber-200">プリセット</h3>
+      <div id="presetArea" class="flex flex-wrap gap-2"></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="result-h" class="bg-slate-800/70 rounded-lg p-4 mb-4">
+    <h2 id="result-h" class="text-lg font-semibold mb-3 text-amber-200">結果</h2>
+    <div id="resultSummary" class="text-xl font-bold text-amber-300 mb-2" aria-live="polite">未投擲</div>
+    <div id="resultDetail" class="text-sm text-slate-300 mb-2"></div>
+    <div id="diceVisual" class="flex flex-wrap gap-2" aria-label="ダイス表示"></div>
+  </section>
+
+  <section aria-labelledby="stats-h" class="bg-slate-800/70 rounded-lg p-4 mb-4">
+    <h2 id="stats-h" class="text-lg font-semibold mb-3 text-amber-200">統計</h2>
+    <div id="stats" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm"></div>
+  </section>
+
+  <section aria-labelledby="history-h" class="bg-slate-800/70 rounded-lg p-4 mb-4">
+    <div class="flex justify-between items-center mb-3">
+      <h2 id="history-h" class="text-lg font-semibold text-amber-200">履歴（最新 50 件）</h2>
+      <button id="clearHistory" class="text-xs bg-rose-700 hover:bg-rose-600 rounded px-2 py-1">履歴クリア</button>
+    </div>
+    <ul id="historyList" class="space-y-1 text-sm max-h-72 overflow-y-auto pr-1"></ul>
+  </section>
+
+  <footer class="text-xs text-slate-500 mt-6 mb-4">
+    全てローカル処理 / localStorage 永続化 / 外部送信なし。商標非含。
+  </footer>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const STORAGE = 'dice-roller-rpg-v1';
+  const SIDES = [4, 6, 8, 10, 12, 20, 100];
+
+  const PRESETS = [
+    { name: '2d6+3 攻撃ロール例', notation: '2d6+3', label: '攻撃ロール例' },
+    { name: '1d20 判定例', notation: '1d20', label: '判定例' },
+    { name: '3d6 能力値例', notation: '3d6', label: '能力値例' },
+    { name: '4d6 ドロップ最低 1 個例', notation: '4d6', label: '能力値（参考）例' },
+    { name: '1d100 % 判定例', notation: '1d100', label: 'パーセント判定例' },
+    { name: '1d20+5 命中例', notation: '1d20+5', label: '命中例' },
+    { name: '2d10 ダメージ例', notation: '2d10', label: 'ダメージ例' },
+    { name: '1d4+1d6 補助例', notation: '1d4+1d6', label: '補助ロール例' },
+  ];
+
+  const state = loadState();
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE);
+      if (raw) {
+        const s = JSON.parse(raw);
+        if (s && typeof s === 'object') {
+          return Object.assign(defaultState(), s);
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return defaultState();
+  }
+  function defaultState() {
+    return {
+      counts: Object.fromEntries(SIDES.map(s => [s, 0])),
+      modifier: 0,
+      label: '',
+      history: [],
+    };
+  }
+  function saveState() {
+    try { localStorage.setItem(STORAGE, JSON.stringify(state)); } catch (e) {}
+  }
+
+  // Build dice count inputs
+  const diceCountsEl = document.getElementById('diceCounts');
+  SIDES.forEach(s => {
+    const wrap = document.createElement('label');
+    wrap.className = 'flex items-center gap-2 bg-slate-700/60 rounded px-2 py-1 text-sm';
+    wrap.innerHTML = `<span class="font-semibold text-amber-200 w-12">d${s}</span>
+      <input type="number" min="0" max="10" value="${state.counts[s] || 0}" data-side="${s}" class="w-16 bg-slate-800 rounded px-2 py-0.5" aria-label="d${s} 個数" />
+      <span class="text-xs text-slate-400">個</span>`;
+    diceCountsEl.appendChild(wrap);
+  });
+  diceCountsEl.addEventListener('input', e => {
+    if (e.target.matches('input[data-side]')) {
+      const s = e.target.dataset.side;
+      let v = parseInt(e.target.value, 10);
+      if (!Number.isFinite(v) || v < 0) v = 0;
+      if (v > 10) v = 10;
+      e.target.value = v;
+      state.counts[s] = v;
+      saveState();
+    }
+  });
+
+  const modifierEl = document.getElementById('modifier');
+  const labelEl = document.getElementById('rollLabel');
+  modifierEl.value = state.modifier;
+  labelEl.value = state.label;
+  modifierEl.addEventListener('input', () => {
+    let v = parseInt(modifierEl.value, 10);
+    if (!Number.isFinite(v)) v = 0;
+    state.modifier = v;
+    saveState();
+  });
+  labelEl.addEventListener('input', () => {
+    state.label = labelEl.value.slice(0, 40);
+    saveState();
+  });
+
+  // Presets
+  const presetArea = document.getElementById('presetArea');
+  PRESETS.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'bg-indigo-700 hover:bg-indigo-600 rounded px-2 py-1 text-xs';
+    b.textContent = p.name;
+    b.addEventListener('click', () => {
+      document.getElementById('notation').value = p.notation;
+      labelEl.value = p.label;
+      state.label = p.label;
+      saveState();
+      rollFromNotation(p.notation, p.label);
+    });
+    presetArea.appendChild(b);
+  });
+
+  // Notation parser: e.g., "2d6+3 1d20-1 +5"
+  function parseNotation(text) {
+    const tokens = text.trim().split(/\s+/).filter(Boolean);
+    const groups = [];
+    let modifier = 0;
+    for (const tk of tokens) {
+      // signed integer alone
+      const intMatch = tk.match(/^([+-]?\d+)$/);
+      if (intMatch) { modifier += parseInt(intMatch[1], 10); continue; }
+      // XdY or XdY+Z or XdY-Z
+      const m = tk.match(/^(\d+)d(\d+)([+-]\d+)?$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        const sides = parseInt(m[2], 10);
+        const mod = m[3] ? parseInt(m[3], 10) : 0;
+        if (n < 1 || n > 50 || sides < 2 || sides > 1000) {
+          throw new Error(`範囲外: ${tk}`);
+        }
+        groups.push({ n, sides, mod });
+        continue;
+      }
+      throw new Error(`不正な記法: ${tk}`);
+    }
+    return { groups, modifier };
+  }
+
+  function rollOnce(sides) {
+    return 1 + Math.floor(Math.random() * sides);
+  }
+
+  function rollFromSetting() {
+    const groups = [];
+    for (const s of SIDES) {
+      const n = state.counts[s] | 0;
+      if (n > 0) groups.push({ n, sides: s, mod: 0 });
+    }
+    if (groups.length === 0) {
+      showError('ダイス個数を 1 つ以上指定してください。');
+      return;
+    }
+    const mod = state.modifier | 0;
+    executeRoll(groups, mod, state.label || '');
+  }
+
+  function rollFromNotation(text, labelOverride) {
+    let parsed;
+    try {
+      parsed = parseNotation(text);
+    } catch (e) {
+      showError(e.message);
+      return;
+    }
+    if (parsed.groups.length === 0) {
+      showError('ダイス記法が見つかりません（例: 2d6+3）。');
+      return;
+    }
+    executeRoll(parsed.groups, parsed.modifier + (state.modifier|0), labelOverride !== undefined ? labelOverride : (state.label || ''));
+  }
+
+  function executeRoll(groups, modifier, label) {
+    const rolls = [];
+    let total = 0;
+    let groupModSum = 0;
+    for (const g of groups) {
+      const arr = [];
+      for (let i = 0; i < g.n; i++) {
+        const v = rollOnce(g.sides);
+        arr.push(v);
+        total += v;
+      }
+      groupModSum += g.mod;
+      rolls.push({ sides: g.sides, values: arr, mod: g.mod });
+    }
+    total += groupModSum + modifier;
+
+    const summary = document.getElementById('resultSummary');
+    const detail = document.getElementById('resultDetail');
+    const visual = document.getElementById('diceVisual');
+    summary.textContent = `合計: ${total}` + (label ? ` (${label})` : '');
+    const detailParts = rolls.map(r => {
+      const valStr = r.values.join(', ');
+      const modStr = r.mod ? (r.mod > 0 ? `+${r.mod}` : `${r.mod}`) : '';
+      return `${r.values.length}d${r.sides}${modStr} → [${valStr}]`;
+    });
+    if (modifier) detailParts.push(`修正値 ${modifier > 0 ? '+' : ''}${modifier}`);
+    detail.textContent = detailParts.join(' / ');
+
+    visual.innerHTML = '';
+    rolls.forEach(r => {
+      r.values.forEach(v => {
+        const cell = document.createElement('div');
+        cell.className = 'dice-cell dice-spin bg-slate-700 rounded flex items-center justify-center relative';
+        cell.innerHTML = diceSVG(r.sides, v);
+        const lbl = document.createElement('div');
+        lbl.className = 'absolute bottom-0 right-0 text-[10px] bg-slate-900/80 rounded-tl px-1';
+        lbl.textContent = `d${r.sides}`;
+        cell.appendChild(lbl);
+        visual.appendChild(cell);
+      });
+    });
+
+    // Record
+    const notationStr = rolls.map(r => `${r.values.length}d${r.sides}${r.mod ? (r.mod>0?'+':'')+r.mod : ''}`).join(' ') + (modifier ? ` ${modifier>0?'+':''}${modifier}` : '');
+    state.history.unshift({
+      ts: new Date().toISOString(),
+      notation: notationStr,
+      total,
+      details: rolls.map(r => ({ s: r.sides, v: r.values, m: r.mod })),
+      modifier,
+      label,
+    });
+    if (state.history.length > 50) state.history.length = 50;
+    saveState();
+    renderHistory();
+    renderStats();
+  }
+
+  function showError(msg) {
+    const summary = document.getElementById('resultSummary');
+    summary.textContent = 'エラー: ' + msg;
+    document.getElementById('resultDetail').textContent = '';
+    document.getElementById('diceVisual').innerHTML = '';
+  }
+
+  function diceSVG(sides, value) {
+    // Shape varies by sides
+    const color = sides === 4 ? '#fbbf24' : sides === 6 ? '#f87171' : sides === 8 ? '#34d399'
+                : sides === 10 ? '#60a5fa' : sides === 12 ? '#a78bfa' : sides === 20 ? '#f472b6' : '#fde68a';
+    let shape = '';
+    if (sides === 4) {
+      shape = `<polygon points="28,4 52,48 4,48" fill="${color}" stroke="#0f172a" stroke-width="2"/>`;
+    } else if (sides === 6) {
+      shape = `<rect x="6" y="6" width="44" height="44" rx="6" fill="${color}" stroke="#0f172a" stroke-width="2"/>`;
+    } else if (sides === 8) {
+      shape = `<polygon points="28,4 52,28 28,52 4,28" fill="${color}" stroke="#0f172a" stroke-width="2"/>`;
+    } else if (sides === 10) {
+      shape = `<polygon points="28,4 50,20 44,48 12,48 6,20" fill="${color}" stroke="#0f172a" stroke-width="2"/>`;
+    } else if (sides === 12) {
+      shape = `<polygon points="28,3 49,15 49,38 28,52 7,38 7,15" fill="${color}" stroke="#0f172a" stroke-width="2"/>`;
+    } else if (sides === 20) {
+      shape = `<polygon points="28,3 51,18 51,38 28,53 5,38 5,18" fill="${color}" stroke="#0f172a" stroke-width="2"/>`;
+    } else {
+      shape = `<circle cx="28" cy="28" r="24" fill="${color}" stroke="#0f172a" stroke-width="2"/>`;
+    }
+    return `<svg viewBox="0 0 56 56" aria-hidden="true">${shape}<text x="28" y="34" text-anchor="middle" font-size="${value >= 100 ? 14 : 18}" font-weight="bold" fill="#0f172a">${value}</text></svg>`;
+  }
+
+  function renderHistory() {
+    const ul = document.getElementById('historyList');
+    ul.innerHTML = '';
+    if (state.history.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'text-slate-500 italic';
+      li.textContent = '履歴なし';
+      ul.appendChild(li);
+      return;
+    }
+    state.history.forEach(h => {
+      const li = document.createElement('li');
+      li.className = 'bg-slate-700/40 rounded px-2 py-1 flex justify-between gap-2';
+      const t = new Date(h.ts);
+      const ts = `${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}:${String(t.getSeconds()).padStart(2,'0')}`;
+      const detail = h.details.map(d => `${d.v.length}d${d.s}=[${d.v.join(',')}]`).join(' ');
+      li.innerHTML = `<span class="text-xs text-slate-400">${ts}</span>
+        <span class="flex-1 mx-2 truncate" title="${detail}">${h.notation}${h.label ? ' / ' + escapeHtml(h.label) : ''}</span>
+        <span class="font-bold text-amber-300">合計 ${h.total}</span>`;
+      ul.appendChild(li);
+    });
+  }
+
+  function renderStats() {
+    const el = document.getElementById('stats');
+    el.innerHTML = '';
+    if (state.history.length === 0) {
+      el.innerHTML = '<div class="text-slate-500 italic col-span-full">統計データなし</div>';
+      return;
+    }
+    const totals = state.history.map(h => h.total);
+    const sum = totals.reduce((a,b)=>a+b,0);
+    const avg = (sum / totals.length).toFixed(2);
+    const max = Math.max(...totals);
+    const min = Math.min(...totals);
+    const stats = [
+      ['回数', state.history.length],
+      ['平均', avg],
+      ['最大', max],
+      ['最小', min],
+    ];
+    stats.forEach(([k,v]) => {
+      const card = document.createElement('div');
+      card.className = 'bg-slate-700/40 rounded px-3 py-2';
+      card.innerHTML = `<div class="text-xs text-slate-400">${k}</div><div class="text-lg font-bold text-amber-300">${v}</div>`;
+      el.appendChild(card);
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  }
+
+  document.getElementById('rollBtn').addEventListener('click', rollFromSetting);
+  document.getElementById('rollNotation').addEventListener('click', () => {
+    const text = document.getElementById('notation').value.trim();
+    if (!text) { showError('記法を入力してください（例: 2d6+3）。'); return; }
+    rollFromNotation(text);
+  });
+  document.getElementById('clearBtn').addEventListener('click', () => {
+    SIDES.forEach(s => { state.counts[s] = 0; });
+    state.modifier = 0;
+    state.label = '';
+    modifierEl.value = 0;
+    labelEl.value = '';
+    document.getElementById('notation').value = '';
+    diceCountsEl.querySelectorAll('input[data-side]').forEach(i => i.value = 0);
+    saveState();
+  });
+  document.getElementById('clearHistory').addEventListener('click', () => {
+    if (!confirm('履歴をクリアします。よろしいですか？')) return;
+    state.history = [];
+    saveState();
+    renderHistory();
+    renderStats();
+  });
+
+  renderHistory();
+  renderStats();
+})();
+</script>
+</body>
+</html>
